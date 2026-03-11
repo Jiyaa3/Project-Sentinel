@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Sentinel — Live Processes</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet"/>
+  <style>
+    body    { background:#0d1117; color:#c9d1d9; font-family:'Segoe UI',sans-serif; }
+    .navbar { background:#161b22; border-bottom:1px solid #30363d; }
+    .card   { background:#161b22; border:1px solid #30363d; }
+    .table-dark { --bs-table-bg:#161b22; --bs-table-border-color:#30363d; }
+    .row-high   td { background:rgba(220,53,69,0.18) !important; border-left:4px solid #dc3545; }
+    .row-medium td { background:rgba(255,193,7,0.12) !important; border-left:4px solid #ffc107; }
+    .live-dot { display:inline-block;width:10px;height:10px;background:#dc3545;border-radius:50%;animation:blink 1s infinite; }
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:0.2}}
+    @keyframes flashNew{0%{background-color:rgba(220,53,69,0.5)!important}100%{background-color:rgba(220,53,69,0.18)!important}}
+    .row-flash td{animation:flashNew 1.5s ease;}
+    #alert-box{position:fixed;top:70px;right:20px;z-index:9999;width:360px;}
+    .proc-toast{background:#1a0000;border:2px solid #dc3545;border-radius:8px;padding:12px 16px;margin-bottom:8px;color:#fff;animation:slideIn 0.3s ease;}
+    .proc-toast.medium{background:#1a1500;border-color:#ffc107;}
+    @keyframes slideIn{from{transform:translateX(100%);opacity:0}to{transform:translateX(0);opacity:1}}
+    .mono{font-family:monospace;font-size:12px;}
+    #filter-input{background:#21262d;border:1px solid #30363d;color:#c9d1d9;}
+    #filter-input::placeholder{color:#6e7681;}
+    .cpu-bar{height:5px;background:#30363d;border-radius:3px;width:70px;display:inline-block;vertical-align:middle;}
+    .cpu-fill{height:5px;border-radius:3px;background:#0d6efd;transition:width 0.5s;}
+  </style>
+</head>
+<body>
+<div id="alert-box"></div>
+<nav class="navbar navbar-dark px-4 py-3 d-flex justify-content-between align-items-center">
+  <span class="navbar-brand fw-bold fs-4">
+    <i class="bi bi-shield-lock-fill text-danger me-2"></i>Project Sentinel
+  </span>
+  <div class="d-flex gap-2 align-items-center">
+    <span class="live-dot"></span>
+    <span class="text-danger small fw-bold me-2">LIVE PROCESSES</span>
+    <a href="/"       class="btn btn-sm btn-outline-secondary">← Dashboard</a>
+    <a href="/files"  class="btn btn-sm btn-outline-warning">📂 Files</a>
+    <a href="/logs"   class="btn btn-sm btn-outline-info">📜 Logs</a>
+    <a href="/export/csv" class="btn btn-sm btn-outline-success">⬇️ CSV</a>
+    <a href="/export/pdf" class="btn btn-sm btn-outline-danger">⬇️ PDF</a>
+    <span class="text-secondary small ms-2" id="clock"></span>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+  <!-- Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">TOTAL RUNNING</div>
+        <div class="fs-2 fw-bold" id="cnt-total">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-danger small">HIGH RISK</div>
+        <div class="fs-2 fw-bold text-danger" id="cnt-high">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-warning small">MEDIUM RISK</div>
+        <div class="fs-2 fw-bold text-warning" id="cnt-medium">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">FILTER</div>
+        <select id="filter-risk" class="form-select form-select-sm mt-1"
+                style="background:#21262d;border:1px solid #30363d;color:#c9d1d9">
+          <option value="all">All</option>
+          <option value="High">High Only</option>
+          <option value="Medium">Medium+</option>
+          <option value="sus">Suspicious Only</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <div class="mb-3">
+    <input id="filter-input" class="form-control"
+           placeholder="🔍 Search by name, path, user, reason..."/>
+  </div>
+
+  <div class="card">
+    <div class="card-header border-0 py-3 d-flex justify-content-between">
+      <h5 class="mb-0"><i class="bi bi-activity me-2 text-danger"></i>Running Processes — Live</h5>
+      <div><span class="live-dot me-1"></span><span class="text-danger small">Updates every 3s</span></div>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive" style="max-height:70vh;overflow-y:auto;">
+        <table class="table table-dark table-hover table-bordered mb-0 align-middle" style="font-size:13px">
+          <thead class="table-secondary text-dark" style="position:sticky;top:0;z-index:10">
+            <tr>
+              <th>PID</th>
+              <th>Process Name</th>
+              <th>Executable Path</th>
+              <th class="text-center">CPU%</th>
+              <th>Started</th>
+              <th>User</th>
+              <th class="text-center">Score</th>
+              <th class="text-center">Risk</th>
+              <th>Why Flagged</th>
+              <th class="text-center">Action</th>
+            </tr>
+          </thead>
+          <tbody id="proc-tbody">
+            <tr><td colspan="9" class="text-center text-secondary py-5">
+              <div class="spinner-border spinner-border-sm me-2"></div>Loading...
+            </td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="text-secondary small text-center mt-4 pb-4">
+    Project Sentinel — Live Processes &nbsp;|&nbsp; Windows/McAfee/AV processes correctly shown as Low Risk
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+setInterval(()=>{ document.getElementById('clock').textContent=new Date().toLocaleTimeString(); },1000);
+
+function playAlert(){
+  try{
+    const ctx=new(window.AudioContext||window.webkitAudioContext)();
+    [440,550,660].forEach((f,i)=>{
+      const o=ctx.createOscillator(),g=ctx.createGain();
+      o.connect(g);g.connect(ctx.destination);
+      o.frequency.value=f;o.type='square';
+      g.gain.setValueAtTime(0.12,ctx.currentTime+i*0.15);
+      g.gain.exponentialRampToValueAtTime(0.001,ctx.currentTime+i*0.15+0.12);
+      o.start(ctx.currentTime+i*0.15);o.stop(ctx.currentTime+i*0.15+0.15);
+    });
+  }catch(e){}
+}
+
+function showToast(d){
+  const box=document.getElementById('alert-box');
+  const div=document.createElement('div');
+  div.className='proc-toast'+(d.risk_level==='Medium'?' medium':'');
+  div.innerHTML=`<div class="d-flex justify-content-between">
+    <div>
+      <div class="fw-bold ${d.risk_level==='High'?'text-danger':'text-warning'}">
+        🔬 NEW PROCESS: ${d.risk_level} Risk
+      </div>
+      <div class="fw-semibold">${d.name} <span class="text-secondary">(PID ${d.pid})</span></div>
+      <div class="small text-secondary mt-1">${(d.reasons||[]).slice(0,2).join(' · ')}</div>
+    </div>
+    <button onclick="this.parentElement.parentElement.remove()"
+            class="btn-close btn-close-white ms-2 flex-shrink-0"></button>
+  </div>`;
+  box.prepend(div);
+  setTimeout(()=>div.remove(),8000);
+}
+
+function applyFilters(){
+  const text=document.getElementById('filter-input').value.toLowerCase();
+  const sel=document.getElementById('filter-risk').value;
+  document.querySelectorAll('#proc-tbody tr[data-pid]').forEach(row=>{
+    const risk=row.dataset.risk||'';
+    const content=row.textContent.toLowerCase();
+    const textOk=!text||content.includes(text);
+    const riskOk=sel==='all'?true:
+                 sel==='High'?risk==='High':
+                 sel==='Medium'?(risk==='High'||risk==='Medium'):
+                 sel==='sus'?(risk==='High'||risk==='Medium'):true;
+    row.style.display=(textOk&&riskOk)?'':'none';
+  });
+}
+document.getElementById('filter-input').addEventListener('input',applyFilters);
+document.getElementById('filter-risk').addEventListener('change',applyFilters);
+
+let knownPids=new Set();
+
+async function refresh(){
+  try{
+    const res=await fetch('/api/processes');
+    const data=await res.json();
+    const newPids=new Set(data.map(p=>p.pid));
+    let total=0,high=0,medium=0,html='';
+
+    data.forEach(p=>{
+      total++;
+      if(p.risk_level==='High')   high++;
+      if(p.risk_level==='Medium') medium++;
+      const isNew=!knownPids.has(p.pid);
+      const rowCls=p.risk_level==='High'?'row-high':p.risk_level==='Medium'?'row-medium':'';
+      const flash=isNew&&p.risk_score>0?' row-flash':'';
+      const badge=p.risk_level==='High'
+        ?'<span class="badge bg-danger">High</span>'
+        :p.risk_level==='Medium'
+        ?'<span class="badge bg-warning text-dark">Medium</span>'
+        :'<span class="badge bg-success">Low</span>';
+      const cpu=Math.min(p.cpu_pct||0,100);
+      const cpuColor=cpu>80?'#dc3545':cpu>40?'#ffc107':'#0d6efd';
+      const cpuBar=`<div class="cpu-bar"><div class="cpu-fill" style="width:${cpu}%;background:${cpuColor}"></div></div> ${(p.cpu_pct||0).toFixed(1)}%`;
+      const path=(p.exe||'N/A').length>45?'…'+p.exe.slice(-45):(p.exe||'N/A');
+      const reason=(p.reasons||[]).slice(0,2).join('; ')||'—';
+      const user=(p.username||'N/A').split('\\').pop();
+
+      // Action button logic
+      let actionBtn='—';
+      if(p.risk_level==='High'){
+        actionBtn=`<button onclick="killProcess(${p.pid},'${p.name.replace(/'/g,"")}')"
+          class="btn btn-sm btn-danger fw-bold px-3">🔴 Kill</button>`;
+      } else if(p.risk_level==='Medium'){
+        const safeExe=(p.exe||'').replace(/\\/g,'\\\\').replace(/'/g,'');
+        actionBtn=`<button onclick="locateFile('${safeExe}')"
+          class="btn btn-sm btn-warning text-dark fw-bold px-2">📁 Locate</button>`;
+      }
+      html+=`<tr class="${rowCls}${flash}" data-pid="${p.pid}" data-risk="${p.risk_level}">
+        <td class="mono text-warning">${p.pid}</td>
+        <td class="fw-semibold">${p.name}</td>
+        <td class="mono text-secondary" title="${p.exe||''}">${path}</td>
+        <td class="text-center">${cpuBar}</td>
+        <td class="mono text-secondary">${p.start_time||'N/A'}</td>
+        <td class="text-secondary small">${user}</td>
+        <td class="text-center fw-bold">${p.risk_score}</td>
+        <td class="text-center">${badge}</td>
+        <td class="text-secondary" style="font-size:11px">${reason}</td>
+        <td class="text-center">${actionBtn}</td>
+      </tr>`;
+    });
+
+    document.getElementById('proc-tbody').innerHTML=html||
+      '<tr><td colspan="9" class="text-center text-secondary py-4">No processes</td></tr>';
+    document.getElementById('cnt-total').textContent=total;
+    document.getElementById('cnt-high').textContent=high;
+    document.getElementById('cnt-medium').textContent=medium;
+    knownPids=newPids;
+    applyFilters();
+  }catch(e){ console.error(e); }
+}
+
+function connectSSE(){
+  const es=new EventSource('/stream');
+  es.onmessage=e=>{
+    const d=JSON.parse(e.data);
+    if(d.type==='PROCESS_NEW'&&d.risk_score>0){
+      playAlert();
+      showToast(d);
+      setTimeout(refresh,500);
+    }
+  };
+  es.onerror=()=>setTimeout(connectSSE,5000);
+}
+
+refresh();
+setInterval(refresh,3000);
+connectSSE();
+</script>
+</body>
+</html>

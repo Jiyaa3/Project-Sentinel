@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Project Sentinel — Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    body    { background:#0d1117; color:#c9d1d9; font-family:'Segoe UI',sans-serif; }
+    .navbar { background:#161b22; border-bottom:1px solid #30363d; }
+    .card   { background:#161b22; border:1px solid #30363d; border-radius:10px; }
+    .table-dark { --bs-table-bg:#161b22; --bs-table-border-color:#30363d; }
+    .row-high   td { background:rgba(220,53,69,0.18)!important; border-left:4px solid #dc3545; }
+    .row-medium td { background:rgba(255,193,7,0.12)!important; border-left:4px solid #ffc107; }
+
+    /* Simulation buttons */
+    .sim-section { background:#161b22; border:1px solid #30363d; border-radius:10px; padding:20px; }
+    .sim-group   { background:#21262d; border-radius:8px; padding:14px; }
+    .sim-btn     { display:block; width:100%; padding:10px; border:none; border-radius:6px;
+                   font-weight:bold; font-size:13px; cursor:pointer; margin-bottom:6px;
+                   transition:opacity 0.2s; }
+    .sim-btn:hover { opacity:0.85; }
+
+    /* Live dot */
+    .live-dot { display:inline-block;width:10px;height:10px;background:#dc3545;
+                border-radius:50%;animation:blink 1s infinite; }
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:0.2}}
+
+    /* Hash badge */
+    .badge-modified  { background:#ff0000; }
+    .badge-unchanged { background:#198754; }
+    .badge-new       { background:#0d6efd; }
+    .badge-unknown   { background:#6c757d; }
+
+    /* Flash */
+    @keyframes flashRow{0%{background:rgba(220,53,69,0.6)!important}100%{background:rgba(220,53,69,0.18)!important}}
+    .row-flash td{animation:flashRow 1.5s ease;}
+
+    /* Toast */
+    #toast-box{position:fixed;top:70px;right:20px;z-index:9999;width:360px;}
+    .toast-item{background:#1a0000;border:2px solid #dc3545;border-radius:8px;
+                padding:12px 16px;margin-bottom:8px;color:#fff;
+                animation:slideIn 0.3s ease;}
+    .toast-item.green{background:#001a00;border-color:#198754;}
+    @keyframes slideIn{from{transform:translateX(110%);opacity:0}to{transform:translateX(0);opacity:1}}
+  </style>
+</head>
+<body>
+<div id="toast-box"></div>
+
+<!-- Navbar -->
+<nav class="navbar navbar-dark px-4 py-3 d-flex justify-content-between align-items-center">
+  <span class="navbar-brand fw-bold fs-4">
+    <i class="bi bi-shield-lock-fill text-danger me-2"></i>Project Sentinel
+  </span>
+  <div class="d-flex gap-2 align-items-center">
+    <span class="live-dot"></span>
+    <span class="text-danger small fw-bold me-2">LIVE</span>
+    <a href="/live"       class="btn btn-sm btn-outline-danger">🔬 Processes</a>
+    <a href="/files"      class="btn btn-sm btn-outline-warning">📂 Files</a>
+    <a href="/logs"       class="btn btn-sm btn-outline-info">📜 Logs</a>
+    <a href="/export/csv" class="btn btn-sm btn-outline-success">⬇️ CSV</a>
+    <a href="/export/pdf" class="btn btn-sm btn-outline-danger">⬇️ PDF</a>
+    <span class="text-secondary small ms-2" id="clock"></span>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+
+  <!-- Flash messages -->
+  {% with messages = get_flashed_messages(with_categories=true) %}
+    {% if messages %}
+      {% for cat, msg in messages %}
+        <div class="alert alert-{{ cat }} alert-dismissible fade show" role="alert">
+          {{ msg }}
+          <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+      {% endfor %}
+    {% endif %}
+  {% endwith %}
+
+  <!-- Summary cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">TOTAL ENTRIES</div>
+        <div class="fs-2 fw-bold">{{ total }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-danger small">HIGH RISK</div>
+        <div class="fs-2 fw-bold text-danger">{{ high_risk }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-warning small">MEDIUM RISK</div>
+        <div class="fs-2 fw-bold text-warning">{{ medium_risk }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-3">
+      <div class="card p-3 text-center">
+        <div class="text-success small">LOW RISK</div>
+        <div class="fs-2 fw-bold text-success">{{ low_risk }}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Heatmap row -->
+  <div class="row g-3 mb-4">
+
+    <!-- Location heatmap -->
+    <div class="col-12 col-md-6">
+      <div class="card p-3">
+        <h6 class="mb-3 text-secondary">
+          <i class="bi bi-bar-chart-fill me-2 text-warning"></i>
+          Persistence Locations Heatmap
+        </h6>
+        <canvas id="locationChart" height="160"></canvas>
+      </div>
+    </div>
+
+    <!-- Risk distribution donut -->
+    <div class="col-12 col-md-3">
+      <div class="card p-3">
+        <h6 class="mb-3 text-secondary">
+          <i class="bi bi-pie-chart-fill me-2 text-danger"></i>
+          Risk Distribution
+        </h6>
+        <canvas id="riskChart" height="160"></canvas>
+      </div>
+    </div>
+
+    <!-- Hash status -->
+    <div class="col-12 col-md-3">
+      <div class="card p-3">
+        <h6 class="mb-3 text-secondary">
+          <i class="bi bi-fingerprint me-2 text-info"></i>
+          Hash Integrity
+        </h6>
+        <canvas id="hashChart" height="160"></canvas>
+        <div class="text-center mt-2">
+          <form method="POST" action="/hashes/clear" class="d-inline">
+            <button class="btn btn-outline-secondary btn-sm">🔄 Reset Baseline</button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Simulation panel -->
+  <div class="sim-section mb-4">
+    <h5 class="mb-3">
+      <i class="bi bi-bug-fill text-danger me-2"></i>
+      Attack Simulation — All 3 Persistence Types
+    </h5>
+    <div class="row g-3">
+
+      <!-- Registry Run -->
+      <div class="col-12 col-md-4">
+        <div class="sim-group">
+          <div class="text-danger fw-bold mb-2">
+            <i class="bi bi-hdd-fill me-1"></i> 1. Registry Run Key
+          </div>
+          <div class="text-secondary small mb-3">HKCU\...\CurrentVersion\Run</div>
+          <form method="POST" action="/simulate/add">
+            <button class="sim-btn" style="background:#dc3545;color:#fff;">
+              💉 Inject Registry Entry
+            </button>
+          </form>
+          <form method="POST" action="/simulate/remove">
+            <button class="sim-btn" style="background:#495057;color:#fff;">
+              🧹 Remove Registry Entry
+            </button>
+          </form>
+          <form method="POST" action="/simulate/launch">
+            <button class="sim-btn" style="background:#6f0000;color:#fff;">
+              💀 Full Attack Demo
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- Startup Folder -->
+      <div class="col-12 col-md-4">
+        <div class="sim-group">
+          <div class="text-warning fw-bold mb-2">
+            <i class="bi bi-folder-fill me-1"></i> 2. Startup Folder
+          </div>
+          <div class="text-secondary small mb-3">AppData\Roaming\...\Startup\</div>
+          <form method="POST" action="/simulate/startup/add">
+            <button class="sim-btn" style="background:#ffc107;color:#000;">
+              📁 Inject Startup Entry
+            </button>
+          </form>
+          <form method="POST" action="/simulate/startup/remove">
+            <button class="sim-btn" style="background:#495057;color:#fff;">
+              🧹 Remove Startup Entry
+            </button>
+          </form>
+          <div class="text-secondary small mt-2 text-center">
+            Status:
+            <span id="startup-status" class="badge bg-secondary">Checking...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scheduled Task -->
+      <div class="col-12 col-md-4">
+        <div class="sim-group">
+          <div class="text-info fw-bold mb-2">
+            <i class="bi bi-clock-fill me-1"></i> 3. Scheduled Task
+          </div>
+          <div class="text-secondary small mb-3">Task Scheduler → On Logon</div>
+          <form method="POST" action="/simulate/task/add">
+            <button class="sim-btn" style="background:#0dcaf0;color:#000;">
+              ⏰ Inject Scheduled Task
+            </button>
+          </form>
+          <form method="POST" action="/simulate/task/remove">
+            <button class="sim-btn" style="background:#495057;color:#fff;">
+              🧹 Remove Scheduled Task
+            </button>
+          </form>
+          <div class="text-secondary small mt-2 text-center">
+            Status:
+            <span id="task-status" class="badge bg-secondary">Checking...</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Drop fake malware -->
+    <div class="row g-3 mt-1">
+      <div class="col-12 col-md-6">
+        <form method="POST" action="/simulate/drop_fake">
+          <button class="sim-btn" style="background:#6f42c1;color:#fff;">
+            🦠 Drop Fake Malware Files (Temp folder)
+          </button>
+        </form>
+      </div>
+      <div class="col-12 col-md-6">
+        <form method="POST" action="/simulate/remove_fake">
+          <button class="sim-btn" style="background:#343a40;color:#fff;">
+            🧹 Remove Fake Malware Files
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entries table -->
+  <div class="card">
+    <div class="card-header border-0 py-3 d-flex justify-content-between align-items-center">
+      <h5 class="mb-0">
+        <i class="bi bi-shield-exclamation me-2"></i>
+        Persistence Entries
+        <span class="badge bg-secondary ms-2" id="entry-count">{{ total }}</span>
+      </h5>
+      <div>
+        <span class="live-dot me-1"></span>
+        <span class="text-danger small me-3">Auto-refresh every 5s</span>
+        <span class="text-secondary small" id="last-scan">—</span>
+      </div>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-dark table-hover table-bordered mb-0 align-middle"
+               style="font-size:13px">
+          <thead class="table-secondary text-dark">
+            <tr>
+              <th>#</th>
+              <th>Name</th>
+              <th>Path</th>
+              <th>Location</th>
+              <th class="text-center">Score</th>
+              <th class="text-center">Risk</th>
+              <th class="text-center">Hash</th>
+              <th>First Seen</th>
+              <th>Why Flagged</th>
+            </tr>
+          </thead>
+          <tbody id="entry-tbody">
+            {% for entry in entries %}
+            <tr class="{% if entry.risk_level=='High' %}row-high{% elif entry.risk_level=='Medium' %}row-medium{% endif %}">
+              <td class="text-secondary">{{ loop.index }}</td>
+              <td class="fw-semibold">{{ entry.name }}</td>
+              <td class="text-secondary" style="font-size:11px;font-family:monospace;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+                  title="{{ entry.path }}">{{ entry.path }}</td>
+              <td>
+                <span class="badge
+                  {% if 'HKCU' in entry.location %}bg-primary
+                  {% elif 'HKLM' in entry.location %}bg-info text-dark
+                  {% elif 'Startup' in entry.location %}bg-warning text-dark
+                  {% else %}bg-secondary{% endif %}">
+                  {{ entry.location }}
+                </span>
+              </td>
+              <td class="text-center fw-bold">{{ entry.risk_score }}</td>
+              <td class="text-center">
+                <span class="badge
+                  {% if entry.risk_level=='High' %}bg-danger
+                  {% elif entry.risk_level=='Medium' %}bg-warning text-dark
+                  {% else %}bg-success{% endif %}">
+                  {{ entry.risk_level }}
+                </span>
+              </td>
+              <td class="text-center">
+                {% set hs = entry.get('hash_status', 'Unknown') %}
+                <span class="badge
+                  {% if hs=='MODIFIED' %}badge-modified bg-danger
+                  {% elif hs=='Unchanged' %}badge-unchanged bg-success
+                  {% elif hs=='New' %}badge-new bg-primary
+                  {% else %}badge-unknown bg-secondary{% endif %}"
+                  title="{{ hs }}">
+                  {% if hs=='MODIFIED' %}⚠️ MODIFIED
+                  {% elif hs=='Unchanged' %}✅ OK
+                  {% elif hs=='New' %}🆕 New
+                  {% else %}?{% endif %}
+                </span>
+              </td>
+              <td class="text-secondary small">{{ entry.get('first_seen','—') }}</td>
+              <td class="text-secondary small">
+                {{ entry.reasons[0] if entry.reasons else '—' }}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="text-secondary small text-center mt-4 pb-4">
+    Project Sentinel &nbsp;|&nbsp; Windows Persistence Analyzer &nbsp;|&nbsp;
+    Educational Tool
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+// ── Clock ─────────────────────────────────────────────────────
+setInterval(()=>{ document.getElementById('clock').textContent=new Date().toLocaleTimeString(); },1000);
+
+// ── Charts ────────────────────────────────────────────────────
+const entries = {{ entries | tojson }};
+
+// Location heatmap
+const locations = {};
+entries.forEach(e => {
+  const loc = e.location || 'Other';
+  locations[loc] = (locations[loc]||0) + 1;
+});
+const locKeys = Object.keys(locations);
+const locVals = locKeys.map(k=>locations[k]);
+const locColors = locKeys.map(k =>
+  k.includes('HKCU')    ? '#0d6efd' :
+  k.includes('HKLM')    ? '#0dcaf0' :
+  k.includes('Startup') ? '#ffc107' :
+  k.includes('Task')    ? '#6f42c1' : '#6c757d');
+
+new Chart(document.getElementById('locationChart'), {
+  type: 'bar',
+  data: { labels: locKeys, datasets: [{
+    label: 'Entries',
+    data: locVals,
+    backgroundColor: locColors,
+    borderRadius: 6,
+  }]},
+  options: {
+    plugins: { legend: { display:false } },
+    scales: {
+      x: { ticks: { color:'#c9d1d9', font:{size:11} }, grid:{color:'#30363d'} },
+      y: { ticks: { color:'#c9d1d9', stepSize:1 }, grid:{color:'#30363d'}, beginAtZero:true }
+    }
+  }
+});
+
+// Risk donut
+const high   = entries.filter(e=>e.risk_level==='High').length;
+const medium = entries.filter(e=>e.risk_level==='Medium').length;
+const low    = entries.filter(e=>e.risk_level==='Low').length;
+new Chart(document.getElementById('riskChart'), {
+  type: 'doughnut',
+  data: {
+    labels: ['High','Medium','Low'],
+    datasets: [{ data:[high,medium,low],
+      backgroundColor:['#dc3545','#ffc107','#198754'],
+      borderWidth:0 }]
+  },
+  options: {
+    plugins: { legend: { labels:{ color:'#c9d1d9', font:{size:11} } } },
+    cutout: '65%'
+  }
+});
+
+// Hash integrity donut
+const modified  = entries.filter(e=>e.hash_status==='MODIFIED').length;
+const unchanged = entries.filter(e=>e.hash_status==='Unchanged').length;
+const newE      = entries.filter(e=>e.hash_status==='New').length;
+const unknown   = entries.filter(e=>!['MODIFIED','Unchanged','New'].includes(e.hash_status)).length;
+new Chart(document.getElementById('hashChart'), {
+  type: 'doughnut',
+  data: {
+    labels: ['Modified','Unchanged','New','Unknown'],
+    datasets: [{ data:[modified,unchanged,newE,unknown],
+      backgroundColor:['#ff0000','#198754','#0d6efd','#6c757d'],
+      borderWidth:0 }]
+  },
+  options: {
+    plugins: { legend: { labels:{ color:'#c9d1d9', font:{size:10} } } },
+    cutout: '65%'
+  }
+});
+
+// ── Simulation status badges ──────────────────────────────────
+async function refreshSimStatus() {
+  try {
+    const res  = await fetch('/api/sim_status');
+    const data = await res.json();
+    const startupBadge = document.getElementById('startup-status');
+    const taskBadge    = document.getElementById('task-status');
+    if (startupBadge) {
+      startupBadge.textContent  = data.startup ? '🔴 Active' : '✅ Clean';
+      startupBadge.className    = 'badge ' + (data.startup ? 'bg-danger' : 'bg-success');
+    }
+    if (taskBadge) {
+      taskBadge.textContent  = data.task ? '🔴 Active' : '✅ Clean';
+      taskBadge.className    = 'badge ' + (data.task ? 'bg-danger' : 'bg-success');
+    }
+  } catch(e) {}
+}
+refreshSimStatus();
+setInterval(refreshSimStatus, 5000);
+
+// ── SSE toast alerts ──────────────────────────────────────────
+function showToast(data) {
+  const box = document.getElementById('toast-box');
+  const div = document.createElement('div');
+  div.className = 'toast-item' + (data.type==='REMOVED'?' green':'');
+  div.innerHTML = `<div class="d-flex justify-content-between">
+    <div>
+      <div class="fw-bold text-danger">${data.type==='NEW'?'🚨 NEW THREAT':'✅ REMOVED'}: ${data.name||''}</div>
+      <div class="small text-secondary">${(data.reasons||[data.message||''])[0]}</div>
+    </div>
+    <button onclick="this.parentElement.parentElement.remove()"
+            class="btn-close btn-close-white ms-2"></button>
+  </div>`;
+  box.prepend(div);
+  setTimeout(()=>div.remove(),8000);
+}
+
+function connectSSE() {
+  const es = new EventSource('/stream');
+  es.onmessage = e => {
+    const d = JSON.parse(e.data);
+    if (d.type==='NEW' || d.type==='REMOVED') showToast(d);
+  };
+  es.onerror = () => setTimeout(connectSSE, 5000);
+}
+connectSSE();
+
+document.getElementById('last-scan').textContent = 'Last scan: ' + new Date().toLocaleTimeString();
+</script>
+</body>
+</html>

@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Sentinel — File Scanner</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet"/>
+  <style>
+    body    { background:#0d1117; color:#c9d1d9; font-family:'Segoe UI',sans-serif; }
+    .navbar { background:#161b22; border-bottom:1px solid #30363d; }
+    .card   { background:#161b22; border:1px solid #30363d; }
+    .table-dark { --bs-table-bg:#161b22; --bs-table-border-color:#30363d; }
+    .row-malicious td { background:rgba(220,53,69,0.35)!important; border-left:4px solid #ff0000; }
+    .row-high      td { background:rgba(220,53,69,0.18)!important; border-left:4px solid #dc3545; }
+    .row-medium    td { background:rgba(255,193,7,0.12)!important; border-left:4px solid #ffc107; }
+    .live-dot { display:inline-block;width:10px;height:10px;background:#20c997;
+                border-radius:50%;animation:blink 1s infinite; }
+    @keyframes blink{0%,100%{opacity:1}50%{opacity:0.2}}
+    .mono { font-family:monospace;font-size:12px; }
+    #filter-input { background:#21262d;border:1px solid #30363d;color:#c9d1d9; }
+    #filter-input::placeholder { color:#6e7681; }
+  </style>
+</head>
+<body>
+<nav class="navbar navbar-dark px-4 py-3 d-flex justify-content-between align-items-center">
+  <span class="navbar-brand fw-bold fs-4">
+    <i class="bi bi-shield-lock-fill text-danger me-2"></i>Project Sentinel
+  </span>
+  <div class="d-flex gap-2 align-items-center">
+    <span class="live-dot"></span>
+    <span class="text-success small fw-bold me-2">FILE SCANNER</span>
+    <a href="/"      class="btn btn-sm btn-outline-secondary">← Dashboard</a>
+    <a href="/live"  class="btn btn-sm btn-outline-danger">🔬 Processes</a>
+    <a href="/logs"  class="btn btn-sm btn-outline-info">📜 Logs</a>
+    <a href="/export/csv" class="btn btn-sm btn-outline-success">⬇️ CSV</a>
+    <span class="text-secondary small ms-2" id="clock"></span>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+
+  <!-- Cards -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">TOTAL FILES</div>
+        <div class="fs-2 fw-bold" id="cnt-total">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-danger small">MALICIOUS</div>
+        <div class="fs-2 fw-bold text-danger" id="cnt-malicious">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-danger small">HIGH RISK</div>
+        <div class="fs-2 fw-bold text-danger" id="cnt-high">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-warning small">MEDIUM RISK</div>
+        <div class="fs-2 fw-bold text-warning" id="cnt-medium">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-info small">RUNNING</div>
+        <div class="fs-2 fw-bold text-info" id="cnt-running">—</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">FILTER</div>
+        <select id="filter-risk" class="form-select form-select-sm mt-1"
+                style="background:#21262d;border:1px solid #30363d;color:#c9d1d9">
+          <option value="all">All Files</option>
+          <option value="malicious">Malicious Only</option>
+          <option value="High">High Risk</option>
+          <option value="Medium">Medium+</option>
+          <option value="Running">Running Only</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- Search + Rescan -->
+  <div class="mb-3 d-flex gap-2">
+    <input id="filter-input" class="form-control"
+           placeholder="🔍 Search by file name, path, process, or signature..."/>
+    <button class="btn btn-outline-light px-4" onclick="loadFiles()">🔄 Rescan</button>
+  </div>
+
+  <!-- Difference notice -->
+  <div class="alert alert-secondary py-2 mb-3" style="font-size:13px">
+    <i class="bi bi-info-circle me-1"></i>
+    <strong>Files tab</strong> shows documents, scripts &amp; executables
+    <em>opened by processes</em> — not the processes themselves.
+    Only running executables and risky/suspicious files are listed.
+    Switch to <a href="/live" class="alert-link">🔬 Processes</a> to see running programs.
+  </div>
+
+  <!-- Table -->
+  <div class="card">
+    <div class="card-header border-0 py-3 d-flex justify-content-between">
+      <h5 class="mb-0">
+        <i class="bi bi-file-earmark-code me-2 text-warning"></i>
+        Open &amp; Running Files — Content Scanned
+      </h5>
+      <div>
+        <span class="live-dot me-1"></span>
+        <span class="text-success small">Content scanned for malicious signatures</span>
+      </div>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive" style="max-height:65vh;overflow-y:auto;">
+        <table class="table table-dark table-hover table-bordered mb-0 align-middle"
+               style="font-size:13px">
+          <thead class="table-secondary text-dark" style="position:sticky;top:0;z-index:10">
+            <tr>
+              <th>#</th>
+              <th>File Name</th>
+              <th>Full Path</th>
+              <th class="text-center">Status</th>
+              <th>Opened By</th>
+              <th class="text-center">Score</th>
+              <th class="text-center">Risk</th>
+              <th class="text-center">Malicious?</th>
+              <th>Detected Signatures</th>
+              <th>Scanned At</th>
+              <th class="text-center">Action</th>
+            </tr>
+          </thead>
+          <tbody id="file-tbody">
+            <tr><td colspan="10" class="text-center text-secondary py-5">
+              <div class="spinner-border spinner-border-sm me-2"></div>
+              Scanning open files...
+            </td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="text-secondary small text-center mt-4 pb-4">
+    Project Sentinel — File Scanner &nbsp;|&nbsp;
+    Only running executables and suspicious files shown — system DLLs excluded
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+setInterval(()=>{ document.getElementById('clock').textContent=new Date().toLocaleTimeString(); },1000);
+
+function applyFilters(){
+  const text=document.getElementById('filter-input').value.toLowerCase();
+  const sel =document.getElementById('filter-risk').value;
+  document.querySelectorAll('#file-tbody tr[data-path]').forEach(row=>{
+    const content=row.textContent.toLowerCase();
+    const risk  =row.dataset.risk   ||'';
+    const mal   =row.dataset.mal    ==='true';
+    const status=row.dataset.status ||'';
+    const textOk=!text||content.includes(text);
+    const riskOk=sel==='all'       ?true
+                :sel==='malicious' ?mal
+                :sel==='High'      ?risk==='High'
+                :sel==='Medium'    ?(risk==='High'||risk==='Medium')
+                :sel==='Running'   ?status==='Running':true;
+    row.style.display=(textOk&&riskOk)?'':'none';
+  });
+}
+document.getElementById('filter-input').addEventListener('input',applyFilters);
+document.getElementById('filter-risk').addEventListener('change',applyFilters);
+
+// ── Action functions ─────────────────────────────────────
+
+function showResult(success, message){
+  const color = success?'#198754':'#dc3545';
+  const icon  = success?'✅':'❌';
+  const div   = document.createElement('div');
+  div.style.cssText = `position:fixed;top:80px;right:20px;z-index:9999;
+    background:${success?'#001a00':'#1a0000'};border:2px solid ${color};
+    border-radius:8px;padding:12px 18px;color:#fff;min-width:280px;
+    animation:slideIn 0.3s ease;box-shadow:0 0 20px ${color}44`;
+  div.innerHTML = `<div class="d-flex justify-content-between align-items-center">
+    <span class="fw-bold">${icon} ${message}</span>
+    <button onclick="this.parentElement.parentElement.remove()"
+            style="background:none;border:none;color:#fff;font-size:18px;cursor:pointer;margin-left:12px">×</button>
+  </div>`;
+  document.body.appendChild(div);
+  setTimeout(()=>div.remove(), 6000);
+}
+
+async function deleteFile(path, name){
+  if(!confirm("⚠️ DELETE FILE?\n\n" + name + "\n\nThis cannot be undone. Confirm?")) return;
+  try{
+    const res  = await fetch('/action/delete',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({path})
+    });
+    const data = await res.json();
+    showResult(data.success, data.message);
+    if(data.success) setTimeout(loadFiles, 1000);
+  }catch(e){ showResult(false,'Error: '+e.message); }
+}
+
+async function locateFile(path){
+  try{
+    const res  = await fetch('/action/locate',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({path})
+    });
+    const data = await res.json();
+    showResult(data.success, data.message);
+  }catch(e){ showResult(false,'Error: '+e.message); }
+}
+
+// ── Danger popup for newly detected files ────────────────
+function showFileDangerPopup(data) {
+  // Remove existing popup if any
+  const existing = document.getElementById('file-danger-popup');
+  if (existing) existing.remove();
+
+  const isMal   = data.is_malicious;
+  const level   = data.risk_level || 'High';
+  const score   = data.risk_score || 0;
+  const name    = data.name || 'Unknown File';
+  const path    = data.path || '';
+  const reasons = (data.reasons || []).slice(0, 4);
+  const sigs    = (data.mal_matches || []).slice(0, 4);
+
+  const levelColor = level === 'High'   ? '#ff0000' :
+                     level === 'Medium' ? '#ffc107' : '#198754';
+
+  const overlay = document.createElement('div');
+  overlay.id = 'file-danger-popup';
+  overlay.style.cssText = `
+    position:fixed; inset:0; background:rgba(0,0,0,0.85);
+    z-index:99999; display:flex; align-items:center; justify-content:center;`;
+
+  overlay.innerHTML = `
+    <div style="background:#0d0000;border:2px solid ${levelColor};border-radius:12px;
+                width:580px;max-width:95vw;padding:28px 32px;
+                box-shadow:0 0 40px ${levelColor}88;position:relative;">
+
+      <!-- Flashing title -->
+      <div style="font-size:20px;font-weight:bold;color:${levelColor};
+                  text-align:center;margin-bottom:6px;animation:blink2 0.8s infinite;">
+        ☠️  HARMFUL FILE DETECTED — DO NOT OPEN
+      </div>
+      <div style="text-align:center;color:#aaa;font-size:13px;margin-bottom:18px;">
+        Project Sentinel automatically detected a dangerous file
+      </div>
+
+      <!-- File name -->
+      <div style="background:#1a0000;border-radius:8px;padding:12px 16px;margin-bottom:14px;">
+        <div style="color:#888;font-size:11px;margin-bottom:4px;">FILE DETECTED</div>
+        <div style="color:#fff;font-weight:bold;font-size:15px;">📄 ${name}</div>
+        <div style="color:#666;font-size:11px;font-family:monospace;margin-top:4px;
+                    word-break:break-all;">${path}</div>
+      </div>
+
+      <!-- Risk info -->
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;">
+        <div style="background:#1a0000;border-radius:8px;padding:12px;text-align:center;">
+          <div style="color:#888;font-size:11px;">RISK SCORE</div>
+          <div style="color:${levelColor};font-size:28px;font-weight:bold;">${score}</div>
+        </div>
+        <div style="background:#1a0000;border-radius:8px;padding:12px;text-align:center;">
+          <div style="color:#888;font-size:11px;">RISK LEVEL</div>
+          <div style="color:${levelColor};font-size:22px;font-weight:bold;">${level}</div>
+          <div style="color:${levelColor};font-size:12px;">
+            ${isMal ? '⚠️ MALICIOUS CONTENT' : '⚡ SUSPICIOUS'}
+          </div>
+        </div>
+      </div>
+
+      <!-- Why harmful -->
+      <div style="background:#1a0000;border-radius:8px;padding:12px 16px;margin-bottom:10px;">
+        <div style="color:#888;font-size:11px;margin-bottom:6px;">⚡ WHY IT IS HARMFUL</div>
+        ${reasons.map(r => `<div style="color:#ffc107;font-size:12px;margin:3px 0;">• ${r}</div>`).join('')}
+        ${sigs.length ? `<div style="color:#888;font-size:11px;margin-top:8px;margin-bottom:4px;">
+          🔍 MALICIOUS SIGNATURES FOUND</div>
+          <div style="color:#ff4444;font-size:11px;font-family:monospace;">
+            ${sigs.join(' · ')}</div>` : ''}
+      </div>
+
+      <!-- Action -->
+      <div style="background:#300000;border-radius:8px;padding:10px 16px;
+                  text-align:center;margin-bottom:18px;">
+        <div style="color:#ff0000;font-weight:bold;font-size:13px;">
+          🗑️  RECOMMENDED ACTION: DELETE THIS FILE IMMEDIATELY
+        </div>
+        <div style="color:#ff6644;font-size:11px;margin-top:4px;">
+          Go to Files tab → Find the file → Click 🗑️ Delete
+        </div>
+      </div>
+
+      <!-- Buttons -->
+      <div style="display:flex;gap:12px;justify-content:center;">
+        <button onclick="
+          fetch('/action/delete',{method:'POST',
+            headers:{'Content-Type':'application/json'},
+            body:JSON.stringify({path:'${path.replace(/\//g,'\\')}'}) 
+          }).then(r=>r.json()).then(d=>{
+            document.getElementById('file-danger-popup').remove();
+            showResult(d.success, d.message);
+            setTimeout(loadFiles,800);
+          });"
+          style="background:#dc3545;color:#fff;border:none;border-radius:6px;
+                 padding:10px 24px;font-size:14px;font-weight:bold;cursor:pointer;">
+          🗑️ Delete Now
+        </button>
+        <button onclick="document.getElementById('file-danger-popup').remove();loadFiles();
+connectFileSSE();"
+          style="background:#333;color:#fff;border:none;border-radius:6px;
+                 padding:10px 24px;font-size:14px;cursor:pointer;">
+          View in Table
+        </button>
+        <button onclick="document.getElementById('file-danger-popup').remove();"
+          style="background:#222;color:#aaa;border:none;border-radius:6px;
+                 padding:10px 24px;font-size:14px;cursor:pointer;">
+          Dismiss
+        </button>
+      </div>
+
+      <div style="text-align:center;color:#444;font-size:10px;margin-top:14px;">
+        [ DEMO — This is a fake malware file. It is 100% harmless. ]
+      </div>
+    </div>`;
+
+  // Blink animation
+  const style = document.createElement('style');
+  style.textContent = '@keyframes blink2{0%,100%{opacity:1}50%{opacity:0.4}}';
+  document.head.appendChild(style);
+
+  document.body.appendChild(overlay);
+
+  // Also refresh table
+  setTimeout(loadFiles, 500);
+}
+
+// ── SSE — listen for new file alerts ─────────────────────
+function connectFileSSE() {
+  const es = new EventSource('/stream');
+  es.onmessage = e => {
+    const data = JSON.parse(e.data);
+    if (data.type === 'FILE_NEW' && data.risk_score > 0) {
+      playAlert();
+      showFileDangerPopup(data);
+    }
+  };
+  es.onerror = () => setTimeout(connectFileSSE, 5000);
+}
+
+function playAlert() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [330, 440, 550, 440, 330].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = f; o.type = 'sawtooth';
+      g.gain.setValueAtTime(0.1, ctx.currentTime + i*0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i*0.12 + 0.1);
+      o.start(ctx.currentTime + i*0.12);
+      o.stop(ctx.currentTime + i*0.12 + 0.12);
+    });
+  } catch(e) {}
+}
+
+async function loadFiles(){
+  document.getElementById('file-tbody').innerHTML=
+    `<tr><td colspan="10" class="text-center text-secondary py-5">
+      <div class="spinner-border spinner-border-sm me-2"></div>
+      Scanning... may take a few seconds
+    </td></tr>`;
+  try{
+    const res =await fetch('/api/files');
+    const data=await res.json();
+
+    let total=0,mal=0,high=0,medium=0,running=0,html='';
+
+    data.forEach((f,idx)=>{
+      total++;
+      if(f.is_malicious)           mal++;
+      if(f.risk_level==='High')    high++;
+      if(f.risk_level==='Medium')  medium++;
+      if(f.status==='Running')     running++;
+
+      const rowCls=f.is_malicious        ?'row-malicious'
+                  :f.risk_level==='High'  ?'row-high'
+                  :f.risk_level==='Medium'?'row-medium':'';
+
+      const riskBadge=f.risk_level==='High'
+        ?'<span class="badge bg-danger">High</span>'
+        :f.risk_level==='Medium'
+        ?'<span class="badge bg-warning text-dark">Medium</span>'
+        :'<span class="badge bg-success">Low</span>';
+
+      const malBadge=f.is_malicious
+        ?'<span class="badge bg-danger">⚠️ MALICIOUS</span>'
+        :'<span class="badge bg-success">✅ Clean</span>';
+
+      const statusBadge=f.status==='Running'
+        ?'<span class="badge bg-danger">⚡ Running</span>'
+        :'<span class="badge bg-secondary">Open / Idle</span>';
+
+      const path=(f.path||'').length>50?'…'+f.path.slice(-50):(f.path||'—');
+      const sigs=(f.mal_matches||[]).slice(0,2).join('; ')||'—';
+
+      // Smart action based on risk + malicious combination
+      let actionBtn='—';
+      const safePath=(f.path||'').replace(/\\/g,'\\\\').replace(/'/g,'').replace(/"/g,'');
+      if(f.is_malicious && f.risk_level==='High'){
+        // Confirmed threat → DELETE
+        actionBtn=`<button onclick="deleteFile('${safePath}','${f.name||''}')"
+          class="btn btn-sm btn-danger fw-bold px-2">🗑️ Delete</button>`;
+      } else if(!f.is_malicious && f.risk_level==='High'){
+        // Suspicious behaviour → INVESTIGATE
+        actionBtn=`<button onclick="locateFile('${safePath}')"
+          class="btn btn-sm btn-warning text-dark fw-bold px-2">📁 Investigate</button>`;
+      } else if(f.risk_level==='Medium'){
+        actionBtn=`<button onclick="locateFile('${safePath}')"
+          class="btn btn-sm btn-outline-warning px-2">📁 Locate</button>`;
+      }
+
+      html+=`<tr class="${rowCls}"
+               data-path="${(f.path||'').toLowerCase()}"
+               data-risk="${f.risk_level}"
+               data-mal="${f.is_malicious}"
+               data-status="${f.status}">
+        <td class="text-secondary">${idx+1}</td>
+        <td class="fw-semibold">${f.name||'—'}</td>
+        <td class="mono text-secondary" title="${f.path||''}">${path}</td>
+        <td class="text-center">${statusBadge}</td>
+        <td class="text-secondary small">${f.process||'—'}</td>
+        <td class="text-center fw-bold">${f.risk_score||0}</td>
+        <td class="text-center">${riskBadge}</td>
+        <td class="text-center">${malBadge}</td>
+        <td class="text-secondary" style="font-size:11px">${sigs}</td>
+        <td class="mono text-secondary">${f.scanned_at||'—'}</td>
+        <td class="text-center">${actionBtn}</td>
+      </tr>`;
+    });
+
+    document.getElementById('file-tbody').innerHTML=html||
+      <tr><td colspan="10" class="text-center text-secondary py-5">
+        No suspicious or running files detected — system is clean ✅
+      </td></tr>;
+
+    document.getElementById('cnt-total').textContent    =total;
+    document.getElementById('cnt-malicious').textContent=mal;
+    document.getElementById('cnt-high').textContent     =high;
+    document.getElementById('cnt-medium').textContent   =medium;
+    document.getElementById('cnt-running').textContent  =running;
+    applyFilters();
+
+  }catch(e){
+    document.getElementById('file-tbody').innerHTML=
+      <tr><td colspan="10" class="text-center text-danger py-5">
+        Error: ${e.message} — make sure psutil is installed
+      </td></tr>;
+  }
+}
+loadFiles();
+connectFileSSE();
+</script>
+</body>
+</html>

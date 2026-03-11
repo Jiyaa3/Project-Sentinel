@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Sentinel — Logs</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.10.5/font/bootstrap-icons.css" rel="stylesheet"/>
+  <style>
+    body  { background:#0d1117; color:#c9d1d9; font-family:'Segoe UI',sans-serif; }
+    .navbar { background:#161b22; border-bottom:1px solid #30363d; }
+    .card   { background:#161b22; border:1px solid #30363d; }
+    .table-dark { --bs-table-bg:#161b22; --bs-table-border-color:#30363d; }
+    .badge-new     { background:#dc3545; }
+    .badge-removed { background:#198754; }
+    .badge-changed { background:#ffc107; color:#000; }
+    .ts { font-family:monospace; font-size:12px; color:#8b949e; }
+  </style>
+</head>
+<body>
+<nav class="navbar navbar-dark px-4 py-3 d-flex justify-content-between">
+  <span class="navbar-brand fw-bold fs-4">
+    <i class="bi bi-shield-lock-fill text-danger me-2"></i>Project Sentinel
+  </span>
+  <div class="d-flex gap-3">
+    <a href="/" class="btn btn-sm btn-outline-secondary">← Dashboard</a>
+    <a href="/processes" class="btn btn-sm btn-outline-info">🗺️ Process Map</a>
+    <a href="/export/csv" class="btn btn-sm btn-outline-success">⬇️ Export CSV</a>
+    <a href="/export/pdf" class="btn btn-sm btn-outline-danger">⬇️ Export PDF</a>
+  </div>
+</nav>
+
+<div class="container-fluid px-4 py-4">
+
+  <!-- Stats -->
+  <div class="row g-3 mb-4">
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">TOTAL LOGGED</div>
+        <div class="fs-3 fw-bold">{{ stats.total }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-danger small">HIGH</div>
+        <div class="fs-3 fw-bold text-danger">{{ stats.high }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-warning small">MEDIUM</div>
+        <div class="fs-3 fw-bold text-warning">{{ stats.medium }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-success small">LOW</div>
+        <div class="fs-3 fw-bold text-success">{{ stats.low }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-info small">NEW DETECTED</div>
+        <div class="fs-3 fw-bold text-info">{{ stats.new }}</div>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="card p-3 text-center">
+        <div class="text-secondary small">REMOVED</div>
+        <div class="fs-3 fw-bold">{{ stats.removed }}</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Log table -->
+  <div class="card">
+    <div class="card-header border-0 py-3 d-flex justify-content-between align-items-center">
+      <h5 class="mb-0"><i class="bi bi-journal-text me-2"></i>Detection History</h5>
+      <form method="POST" action="/logs/clear"
+            onsubmit="return confirm('Clear all logs?')">
+        <button class="btn btn-sm btn-outline-danger">🗑️ Clear Logs</button>
+      </form>
+    </div>
+    <div class="card-body p-0">
+      <div class="table-responsive">
+        <table class="table table-dark table-hover table-bordered mb-0 align-middle">
+          <thead class="table-secondary text-dark">
+            <tr>
+              <th>Timestamp</th>
+              <th>Type</th>
+              <th>Name</th>
+              <th>Location</th>
+              <th class="text-center">Score</th>
+              <th class="text-center">Level</th>
+              <th>Reason</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% if logs %}
+              {% for log in logs %}
+              <tr>
+                <td class="ts">{{ log.timestamp }}</td>
+                <td>
+                  {% if log.type == "NEW" %}
+                    <span class="badge badge-new">NEW</span>
+                  {% elif log.type == "REMOVED" %}
+                    <span class="badge badge-removed">REMOVED</span>
+                  {% else %}
+                    <span class="badge badge-changed">CHANGED</span>
+                  {% endif %}
+                </td>
+                <td class="fw-semibold">{{ log.name }}</td>
+                <td><span class="badge bg-secondary">{{ log.location }}</span></td>
+                <td class="text-center fw-bold">{{ log.risk_score }}</td>
+                <td class="text-center">
+                  <span class="badge
+                    {% if log.risk_level=='High' %}bg-danger
+                    {% elif log.risk_level=='Medium' %}bg-warning text-dark
+                    {% else %}bg-success{% endif %}">
+                    {{ log.risk_level }}
+                  </span>
+                </td>
+                <td class="text-secondary" style="font-size:12px">
+                  {{ log.reasons[0] if log.reasons else "—" }}
+                </td>
+              </tr>
+              {% endfor %}
+            {% else %}
+              <tr><td colspan="7" class="text-center text-secondary py-5">
+                No detections logged yet. Inject a test entry to see logs appear.
+              </td></tr>
+            {% endif %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+  <div class="text-secondary small text-center mt-4 pb-4">
+    Project Sentinel — Logs &nbsp;|&nbsp; Showing last 200 entries
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+</body>
+</html>
